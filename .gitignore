@@ -1,0 +1,16 @@
+# Unity generated folders
+Library/
+Temp/
+obj/
+Logs/
+UserSettings/
+
+# Visual Studio files
+.vs/
+*.csproj
+*.sln
+*.user
+
+# OS files
+.DS_Store
+Thumbs.db
