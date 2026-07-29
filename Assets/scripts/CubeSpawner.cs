@@ -6,6 +6,11 @@ public class CubeSpawner : MonoBehaviour
     public Transform rubikParent; // create an empty GameObject named "Rubik" and link it
     public float spacing = 1.02f; // small gap to avoid z-fighting
 
+    // Owns the logical "who is where" state for the spawned cube. CubeManager
+    // will be migrated to read/write through this in Step C — for now it is
+    // populated here but not yet consumed anywhere.
+    public CubeStateModel StateModel { get; private set; } = new CubeStateModel();
+
     void Start()
     {
         if (cubeletPrefab == null)
@@ -21,7 +26,7 @@ public class CubeSpawner : MonoBehaviour
         }
 
         SpawnCube();
-        
+
     }
 
     void SpawnCube()
@@ -40,10 +45,11 @@ public class CubeSpawner : MonoBehaviour
                     if (cubelet != null)
                     {
                         cubelet.Init(new Vector3Int(x, y, z));
+                        StateModel.Register(cubelet);
                     }
                 }
             }
         }
     }
-  
+
 }
