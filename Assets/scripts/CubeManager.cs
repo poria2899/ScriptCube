@@ -11,7 +11,26 @@ public class CubeManager : MonoBehaviour
     [Header("Rotation Settings")]
     public float rotationSpeed = 180f;
 
+    [Header("State")]
+    [Tooltip("Source of the CubeStateModel. CubeManager reads its StateModel once at Start.")]
+    public CubeSpawner cubeSpawner;
+
+    private CubeStateModel stateModel;
     private bool isRotating = false;
+
+    void Start()
+    {
+        if (cubeSpawner != null)
+        {
+            stateModel = cubeSpawner.StateModel;
+        }
+
+        if (stateModel == null)
+        {
+            Debug.LogWarning("CubeManager: no CubeStateModel available (cubeSpawner not assigned?). " +
+                              "Layer selection and coordinate bookkeeping will fall back to Transform-only tracking.");
+        }
+    }
 
     // ================= PUBLIC API =================
 
@@ -39,7 +58,7 @@ public class CubeManager : MonoBehaviour
     {
         isRotating = true;
 
-        List<Transform> pieces = CollectLayerPieces(axis, layerCoord);
+        List<Transform> pieces = CollectLayerPieces(axis, layerCoord, includeCenter: false);
         if (pieces.Count == 0)
         {
             isRotating = false;
@@ -63,20 +82,9 @@ public class CubeManager : MonoBehaviour
     {
         isRotating = true;
 
-        List<Transform> pieces = new List<Transform>();
-        float eps = 0.2f;
-
-        foreach (Transform t in rubikRoot)
-        {
-            Vector3 lp = t.localPosition;
-
-            if (axis == Vector3.right && (Mathf.Abs(lp.x - outerLayerCoord) < eps || Mathf.Abs(lp.x) < eps))
-                pieces.Add(t);
-            else if (axis == Vector3.up && (Mathf.Abs(lp.y - outerLayerCoord) < eps || Mathf.Abs(lp.y) < eps))
-                pieces.Add(t);
-            else if (axis == Vector3.forward && (Mathf.Abs(lp.z - outerLayerCoord) < eps || Mathf.Abs(lp.z) < eps))
-                pieces.Add(t);
-        }
+        // Wide moves affect the outer layer AND the center layer (coord 0
+        // along the rotation axis).
+        List<Transform> pieces = CollectLayerPieces(axis, outerLayerCoord, includeCenter: true);
 
         if (pieces.Count == 0)
         {
@@ -95,7 +103,7 @@ public class CubeManager : MonoBehaviour
         onComplete?.Invoke();
     }
 
-    // ================= WHOLE CUBE (FIXED) =================
+    // ================= WHOLE CUBE =================
 
     IEnumerator RotateWholeCubeCoroutine(Vector3 axis, int direction, Action onComplete)
     {
@@ -140,19 +148,67 @@ public class CubeManager : MonoBehaviour
         }
     }
 
-    List<Transform> CollectLayerPieces(Vector3 axis, int layerCoord)
+    /// <summary>
+    /// Selects the transforms belonging to a layer along <paramref name="axis"/>.
+    /// Uses exact integer coordinates from CubeStateModel when available (no
+    /// epsilon, no float drift risk). Falls back to the old float-position
+    /// epsilon scan only if no CubeStateModel was wired up, so the app still
+    /// functions (with the original fragility) rather than silently rotating
+    /// nothing.
+    /// </summary>
+    /// <param name="includeCenter">
+    /// True for wide/double-layer moves, which also carry the center slice
+    /// (coord 0 along the axis) along with the outer layer.
+    /// </param>
+    List<Transform> CollectLayerPieces(Vector3 axis, int layerCoord, bool includeCenter)
     {
         List<Transform> list = new List<Transform>();
-        float eps = 0.2f;
 
+        if (stateModel != null)
+        {
+            foreach (Cubelet c in stateModel.GetAllCubelets())
+            {
+                Vector3Int? coordNullable = stateModel.GetCoordOf(c);
+                if (!coordNullable.HasValue) continue;
+
+                Vector3Int coord = coordNullable.Value;
+                int axisValue = AxisComponent(coord, axis);
+
+                bool matches = axisValue == layerCoord || (includeCenter && axisValue == 0);
+                if (matches) list.Add(c.transform);
+            }
+            return list;
+        }
+
+        // ----- Fallback: legacy float-position epsilon scan -----
+        float eps = 0.2f;
         foreach (Transform t in rubikRoot)
         {
             Vector3 lp = t.localPosition;
-            if (axis == Vector3.right && Mathf.Abs(lp.x - layerCoord) < eps) list.Add(t);
-            else if (axis == Vector3.up && Mathf.Abs(lp.y - layerCoord) < eps) list.Add(t);
-            else if (axis == Vector3.forward && Mathf.Abs(lp.z - layerCoord) < eps) list.Add(t);
+            float axisPos = AxisComponent(lp, axis);
+
+            bool matches = Mathf.Abs(axisPos - layerCoord) < eps
+                           || (includeCenter && Mathf.Abs(axisPos) < eps);
+
+            if (matches) list.Add(t);
         }
         return list;
+    }
+
+    static int AxisComponent(Vector3Int coord, Vector3 axis)
+    {
+        if (axis == Vector3.right) return coord.x;
+        if (axis == Vector3.up) return coord.y;
+        if (axis == Vector3.forward) return coord.z;
+        return 0;
+    }
+
+    static float AxisComponent(Vector3 position, Vector3 axis)
+    {
+        if (axis == Vector3.right) return position.x;
+        if (axis == Vector3.up) return position.y;
+        if (axis == Vector3.forward) return position.z;
+        return 0f;
     }
 
     GameObject CreatePivotFor(List<Transform> pieces)
@@ -177,6 +233,7 @@ public class CubeManager : MonoBehaviour
     }
 
     // ================= SNAP (ONLY FOR LAYERS) =================
+    // Pushes the new coord into CubeStateModel, if available.
 
     void SnapPositionsAndUpdateCoords()
     {
@@ -198,11 +255,17 @@ public class CubeManager : MonoBehaviour
             t.localEulerAngles = e;
 
             Cubelet c = t.GetComponent<Cubelet>();
-            if (c) c.SetCoord(new Vector3Int(x, y, z));
+            if (c)
+            {
+                Vector3Int newCoord = new Vector3Int(x, y, z);
+                c.SetCoord(newCoord);
+                stateModel?.UpdateCoord(c, newCoord);
+            }
         }
     }
 
     // ================= LOGICAL ROTATION (WHOLE CUBE) =================
+    // Pushes the new coord into CubeStateModel, if available.
 
     void UpdateCoordsAfterWholeRotation(Vector3 axis, int dir)
     {
@@ -227,10 +290,12 @@ public class CubeManager : MonoBehaviour
                             : new Vector3Int(v.y, -v.x, v.z);
 
             c.SetCoord(n);
+            stateModel?.UpdateCoord(c, n);
         }
     }
 
     // ================= RESET =================
+    // Pushes the restored coord into CubeStateModel, if available.
 
     public void ResetCube()
     {
@@ -252,7 +317,9 @@ public class CubeManager : MonoBehaviour
             int y = Mathf.RoundToInt(lp.y / spacing);
             int z = Mathf.RoundToInt(lp.z / spacing);
 
-            c.SetCoord(new Vector3Int(x, y, z));
+            Vector3Int coord = new Vector3Int(x, y, z);
+            c.SetCoord(coord);
+            stateModel?.UpdateCoord(c, coord);
         }
     }
 
