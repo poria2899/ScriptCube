@@ -1,18 +1,23 @@
-﻿using System;
-using System.Collections;
 using System.Collections.Generic;
+using ScriptCube.Core;
 using UnityEngine;
 
+/// <summary>
+/// Plays cubing notation on the cube. Moves go straight into the
+/// CubeManager's queue, which runs them in order; the player never has to
+/// wait for a move to finish, so a rejected or cancelled move cannot hang it.
+/// </summary>
 public class AlgorithmPlayer : MonoBehaviour
 {
     public CubeManager cubeManager;
-    public float delayBetweenMoves = 0.02f;
 
-    Queue<AlgorithmParser.ParsedMove> playQueue = new Queue<AlgorithmParser.ParsedMove>();
-    List<AlgorithmParser.ParsedMove> cachedMoves = new List<AlgorithmParser.ParsedMove>();
-
+    readonly List<CubeMove> cachedMoves = new List<CubeMove>();
     int currentIndex = 0;
-    bool isPlaying = false;
+
+    /// <summary>Why the last algorithm was rejected, or null if it parsed.</summary>
+    public string LastError { get; private set; }
+
+    public bool IsPlaying => cubeManager != null && cubeManager.IsBusy;
 
     // =========================
     // LOAD + PLAY ALL
@@ -22,12 +27,13 @@ public class AlgorithmPlayer : MonoBehaviour
         if (string.IsNullOrWhiteSpace(algorithm)) return;
 
         Stop();
-        cachedMoves.Clear();
-        currentIndex = 0;
+        if (!Load(algorithm)) return;
 
-        cachedMoves = AlgorithmParser.Parse(algorithm);
-        EnqueueFromIndex(currentIndex);
-        TryStart();
+        // The step cursor (PlayNext) is left at the start, as before.
+        foreach (CubeMove move in cachedMoves)
+        {
+            cubeManager.Enqueue(move);
+        }
     }
 
     // =========================
@@ -35,83 +41,51 @@ public class AlgorithmPlayer : MonoBehaviour
     // =========================
     public void PlayNext()
     {
-        if (isPlaying) return;
+        if (cubeManager == null || cubeManager.IsBusy) return;
         if (currentIndex >= cachedMoves.Count) return;
 
-        EnqueueMove(cachedMoves[currentIndex]);
+        cubeManager.Enqueue(cachedMoves[currentIndex]);
         currentIndex++;
-        TryStart();
     }
 
     // =========================
-    // INTERNAL HELPERS
+    // STOP
     // =========================
-    void EnqueueFromIndex(int index)
-    {
-        for (int i = index; i < cachedMoves.Count; i++)
-            EnqueueMove(cachedMoves[i]);
-    }
-
-    void EnqueueMove(AlgorithmParser.ParsedMove p)
-    {
-        int times = Mathf.Max(1, p.count);
-        for (int i = 0; i < times; i++)
-        {
-            var single = p;
-            single.count = 1;
-            playQueue.Enqueue(single);
-        }
-    }
-
-    void TryStart()
-    {
-        if (isPlaying || playQueue.Count == 0) return;
-        StartCoroutine(PlayQueueCoroutine());
-    }
-
-    IEnumerator PlayQueueCoroutine()
-    {
-        isPlaying = true;
-
-        while (playQueue.Count > 0)
-        {
-            var m = playQueue.Dequeue();
-            bool finished = false;
-            Action onDone = () => finished = true;
-
-            switch (m.type)
-            {
-                case AlgorithmParser.MoveType.Face:
-                    cubeManager.RotateFace(m.axis, m.layer, m.dir, onDone);
-                    break;
-                case AlgorithmParser.MoveType.Wide:
-                    cubeManager.RotateDoubleLayer(m.axis, m.layer, m.dir, onDone);
-                    break;
-                case AlgorithmParser.MoveType.Slice:
-                    cubeManager.RotateFace(m.axis, m.layer, m.dir, onDone);
-                    break;
-                case AlgorithmParser.MoveType.Whole:
-                    cubeManager.RotateWholeCube(m.axis, m.dir, onDone);
-                    break;
-            }
-
-            while (!finished)
-                yield return null;
-
-            if (delayBetweenMoves > 0)
-                yield return new WaitForSeconds(delayBetweenMoves);
-        }
-
-        isPlaying = false;
-    }
-
-    // =========================
-    // RESET
-    // =========================
+    /// <summary>
+    /// Drops moves that have not started. The turn in progress finishes so
+    /// the cube is never left half-turned.
+    /// </summary>
     public void Stop()
     {
-        StopAllCoroutines();
-        playQueue.Clear();
-        isPlaying = false;
+        if (cubeManager != null) cubeManager.ClearPending();
+    }
+
+    // =========================
+    // PARSING
+    // =========================
+    bool Load(string algorithm)
+    {
+        cachedMoves.Clear();
+        currentIndex = 0;
+        LastError = null;
+
+        if (cubeManager == null)
+        {
+            LastError = "AlgorithmPlayer: cubeManager is not assigned.";
+            Debug.LogError(LastError);
+            return false;
+        }
+
+        List<CubeMove> parsed;
+        string error;
+        if (!MoveNotation.TryParse(algorithm, cubeManager.Size, out parsed, out error))
+        {
+            LastError = error;
+            Debug.LogWarning("AlgorithmPlayer: could not read \"" + algorithm + "\": " + error);
+            return false;
+        }
+
+        cachedMoves.AddRange(parsed);
+        return true;
     }
 }
