@@ -1,8 +1,21 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
+using ScriptCube.Core;
 using UnityEngine;
 
+/// <summary>
+/// Coordinates turns. Everything that wants to turn the cube (keyboard,
+/// algorithm player, later the mouse) enqueues a CubeMove here. Moves run one
+/// at a time in order, so callers never have to poll or wait, and a move can
+/// never be silently dropped because another one was still animating.
+///
+/// Division of labour:
+///   CubeMove / CubeRotation (Core)  what a move means, exact integer maths
+///   CubeRotationAnimator            the visual spin only
+///   CubeManager (this)              layer selection, queue, final exact pose,
+///                                   coordinate bookkeeping, reset/rebuild
+/// </summary>
 public class CubeManager : MonoBehaviour
 {
     [Header("Rubik Root (Parent of All Cubelets)")]
@@ -12,315 +25,313 @@ public class CubeManager : MonoBehaviour
     public float rotationSpeed = 180f;
 
     [Header("State")]
-    [Tooltip("Source of the CubeStateModel. CubeManager reads its StateModel once at Start.")]
+    [Tooltip("Source of the cube size and CubeStateModel. Needed for Rebuild.")]
     public CubeSpawner cubeSpawner;
 
-    private CubeStateModel stateModel;
-    private bool isRotating = false;
+    private const int MaxQueuedMoves = 10000;
+    private const float FallbackSpacing = 1.02f;
+
+    private CubeRotationAnimator animator;
+
+    private readonly Queue<CubeMove> queue = new Queue<CubeMove>();
+    private Coroutine worker;
+    private bool running;
+
+    // The turn currently being animated. Kept so that an interrupted turn can
+    // still be finished exactly instead of leaving the cube half-turned.
+    private bool turnInProgress;
+    private CubeMove currentMove;
+    private int currentSize;
+    private readonly List<Cubelet> turnCubelets = new List<Cubelet>();
+    private readonly List<Transform> turnTransforms = new List<Transform>();
+    private readonly List<Quaternion> turnStartRotations = new List<Quaternion>();
+
+    /// <summary>Raised when a move has finished and the cube is in its final pose.</summary>
+    public event Action<CubeMove> MoveCompleted;
+
+    /// <summary>Raised when the queue runs dry.</summary>
+    public event Action QueueDrained;
+
+    /// <summary>True while a turn is animating or moves are waiting.</summary>
+    public bool IsBusy => running || queue.Count > 0;
+
+    public int PendingMoves => queue.Count;
+
+    public int Size
+    {
+        get
+        {
+            if (cubeSpawner != null) return cubeSpawner.Size;
+            return InferSizeFromChildren();
+        }
+    }
+
+    float Spacing => cubeSpawner != null ? cubeSpawner.spacing : FallbackSpacing;
+
+    CubeStateModel StateModel => cubeSpawner != null ? cubeSpawner.StateModel : null;
+
+    void Awake()
+    {
+        if (rubikRoot != null)
+        {
+            animator = new CubeRotationAnimator(rubikRoot);
+        }
+    }
 
     void Start()
     {
-        if (cubeSpawner != null)
+        if (rubikRoot == null)
         {
-            stateModel = cubeSpawner.StateModel;
+            Debug.LogError("CubeManager: rubikRoot is not assigned.");
         }
 
-        if (stateModel == null)
+        if (cubeSpawner == null)
         {
-            Debug.LogWarning("CubeManager: no CubeStateModel available (cubeSpawner not assigned?). " +
-                              "Layer selection and coordinate bookkeeping will fall back to Transform-only tracking.");
+            Debug.LogWarning("CubeManager: cubeSpawner not assigned. The cube size is inferred from the " +
+                             "cubelet count and Rebuild is unavailable; coordinates are read from each Cubelet.");
         }
+    }
+
+    void OnDisable()
+    {
+        // Coroutines stop when the object is disabled. Finish the turn in
+        // progress so the cube is not left half-rotated.
+        InterruptCurrentTurn(finishTurn: true);
     }
 
     // ================= PUBLIC API =================
 
-    public void RotateFace(Vector3 axis, int layerCoord, int direction, Action onComplete)
+    /// <summary>
+    /// Queues a move. Returns false (and does nothing) if the move is not
+    /// valid for the current cube size.
+    /// </summary>
+    public bool Enqueue(CubeMove move)
     {
-        if (isRotating) return;
-        StartCoroutine(RotateFaceCoroutine(axis, layerCoord, direction, onComplete));
-    }
-
-    public void RotateDoubleLayer(Vector3 axis, int outerLayerCoord, int direction, Action onComplete)
-    {
-        if (isRotating) return;
-        StartCoroutine(RotateDoubleLayerCoroutine(axis, outerLayerCoord, direction, onComplete));
-    }
-
-    public void RotateWholeCube(Vector3 axis, int direction, Action onComplete)
-    {
-        if (isRotating) return;
-        StartCoroutine(RotateWholeCubeCoroutine(axis, direction, onComplete));
-    }
-
-    // ================= SINGLE LAYER =================
-
-    IEnumerator RotateFaceCoroutine(Vector3 axis, int layerCoord, int direction, Action onComplete)
-    {
-        isRotating = true;
-
-        List<Transform> pieces = CollectLayerPieces(axis, layerCoord, includeCenter: false);
-        if (pieces.Count == 0)
+        if (!isActiveAndEnabled || animator == null)
         {
-            isRotating = false;
-            onComplete?.Invoke();
-            yield break;
+            Debug.LogWarning("CubeManager: cannot queue a move while disabled or without a rubikRoot.");
+            return false;
         }
 
-        GameObject pivot = CreatePivotFor(pieces);
-        yield return RotatePivot(pivot, axis, direction);
-
-        UnparentToRootAndDestroy(pivot);
-        SnapPositionsAndUpdateCoords();
-
-        isRotating = false;
-        onComplete?.Invoke();
-    }
-
-    // ================= DOUBLE LAYER =================
-
-    IEnumerator RotateDoubleLayerCoroutine(Vector3 axis, int outerLayerCoord, int direction, Action onComplete)
-    {
-        isRotating = true;
-
-        // Wide moves affect the outer layer AND the center layer (coord 0
-        // along the rotation axis).
-        List<Transform> pieces = CollectLayerPieces(axis, outerLayerCoord, includeCenter: true);
-
-        if (pieces.Count == 0)
+        int size = Size;
+        if (!move.IsValidFor(size))
         {
-            isRotating = false;
-            onComplete?.Invoke();
-            yield break;
+            Debug.LogWarning("CubeManager: move " + move + " is not valid on a " + size + "x" + size + " cube.");
+            return false;
         }
 
-        GameObject pivot = CreatePivotFor(pieces);
-        yield return RotatePivot(pivot, axis, direction);
-
-        UnparentToRootAndDestroy(pivot);
-        SnapPositionsAndUpdateCoords();
-
-        isRotating = false;
-        onComplete?.Invoke();
-    }
-
-    // ================= WHOLE CUBE =================
-
-    IEnumerator RotateWholeCubeCoroutine(Vector3 axis, int direction, Action onComplete)
-    {
-        isRotating = true;
-
-        GameObject pivot = new GameObject("WholeCubePivot");
-        pivot.transform.SetParent(rubikRoot, false);
-        pivot.transform.localPosition = Vector3.zero;
-
-        List<Transform> all = new List<Transform>();
-        foreach (Transform t in rubikRoot) all.Add(t);
-        foreach (Transform t in all) t.SetParent(pivot.transform, true);
-
-        yield return RotatePivot(pivot, axis, direction);
-
-        foreach (Transform t in all) t.SetParent(rubikRoot, true);
-        Destroy(pivot);
-
-        // 🔥 CRITICAL FIX — DO NOT SNAP WORLD POSITIONS
-        UpdateCoordsAfterWholeRotation(axis, direction);
-
-        isRotating = false;
-        onComplete?.Invoke();
-    }
-
-    // ================= HELPERS =================
-
-    IEnumerator RotatePivot(GameObject pivot, Vector3 axis, int direction)
-    {
-        float target = 90f * direction;
-        float rotated = 0f;
-
-        while (Mathf.Abs(rotated) < Mathf.Abs(target) - 0.01f)
+        if (queue.Count >= MaxQueuedMoves)
         {
-            float step = rotationSpeed * Time.deltaTime * Mathf.Sign(target);
-            if (Mathf.Abs(rotated + step) > Mathf.Abs(target))
-                step = target - rotated;
-
-            pivot.transform.Rotate(axis, step, Space.Self);
-            rotated += step;
-            yield return null;
+            Debug.LogWarning("CubeManager: move queue is full, ignoring move.");
+            return false;
         }
+
+        queue.Enqueue(move);
+
+        if (!running)
+        {
+            running = true;
+            Coroutine started = StartCoroutine(RunQueue());
+            // If the queue finished instantly, RunQueue has already cleared
+            // 'running' and there is nothing to track.
+            if (running) worker = started;
+        }
+        return true;
     }
 
     /// <summary>
-    /// Selects the transforms belonging to a layer along <paramref name="axis"/>.
-    /// Uses exact integer coordinates from CubeStateModel when available (no
-    /// epsilon, no float drift risk). Falls back to the old float-position
-    /// epsilon scan only if no CubeStateModel was wired up, so the app still
-    /// functions (with the original fragility) rather than silently rotating
-    /// nothing.
+    /// Drops moves that have not started. The turn in progress, if any,
+    /// finishes normally so the cube never stops half-turned.
     /// </summary>
-    /// <param name="includeCenter">
-    /// True for wide/double-layer moves, which also carry the center slice
-    /// (coord 0 along the axis) along with the outer layer.
-    /// </param>
-    List<Transform> CollectLayerPieces(Vector3 axis, int layerCoord, bool includeCenter)
+    public void ClearPending()
     {
-        List<Transform> list = new List<Transform>();
-
-        if (stateModel != null)
-        {
-            foreach (Cubelet c in stateModel.GetAllCubelets())
-            {
-                Vector3Int? coordNullable = stateModel.GetCoordOf(c);
-                if (!coordNullable.HasValue) continue;
-
-                Vector3Int coord = coordNullable.Value;
-                int axisValue = AxisComponent(coord, axis);
-
-                bool matches = axisValue == layerCoord || (includeCenter && axisValue == 0);
-                if (matches) list.Add(c.transform);
-            }
-            return list;
-        }
-
-        // ----- Fallback: legacy float-position epsilon scan -----
-        float eps = 0.2f;
-        foreach (Transform t in rubikRoot)
-        {
-            Vector3 lp = t.localPosition;
-            float axisPos = AxisComponent(lp, axis);
-
-            bool matches = Mathf.Abs(axisPos - layerCoord) < eps
-                           || (includeCenter && Mathf.Abs(axisPos) < eps);
-
-            if (matches) list.Add(t);
-        }
-        return list;
+        queue.Clear();
     }
 
-    static int AxisComponent(Vector3Int coord, Vector3 axis)
-    {
-        if (axis == Vector3.right) return coord.x;
-        if (axis == Vector3.up) return coord.y;
-        if (axis == Vector3.forward) return coord.z;
-        return 0;
-    }
-
-    static float AxisComponent(Vector3 position, Vector3 axis)
-    {
-        if (axis == Vector3.right) return position.x;
-        if (axis == Vector3.up) return position.y;
-        if (axis == Vector3.forward) return position.z;
-        return 0f;
-    }
-
-    GameObject CreatePivotFor(List<Transform> pieces)
-    {
-        GameObject pivot = new GameObject("Pivot");
-        pivot.transform.SetParent(rubikRoot, false);
-
-        Vector3 avg = Vector3.zero;
-        foreach (var t in pieces) avg += t.localPosition;
-        pivot.transform.localPosition = avg / pieces.Count;
-
-        foreach (var t in pieces) t.SetParent(pivot.transform, true);
-        return pivot;
-    }
-
-    void UnparentToRootAndDestroy(GameObject pivot)
-    {
-        List<Transform> children = new List<Transform>();
-        foreach (Transform c in pivot.transform) children.Add(c);
-        foreach (Transform c in children) c.SetParent(rubikRoot, true);
-        Destroy(pivot);
-    }
-
-    // ================= SNAP (ONLY FOR LAYERS) =================
-    // Pushes the new coord into CubeStateModel, if available.
-
-    void SnapPositionsAndUpdateCoords()
-    {
-        float spacing = 1.02f;
-
-        foreach (Transform t in rubikRoot)
-        {
-            Vector3 lp = t.localPosition;
-            int x = Mathf.RoundToInt(lp.x / spacing);
-            int y = Mathf.RoundToInt(lp.y / spacing);
-            int z = Mathf.RoundToInt(lp.z / spacing);
-
-            t.localPosition = new Vector3(x * spacing, y * spacing, z * spacing);
-
-            Vector3 e = t.localEulerAngles;
-            e.x = Mathf.Round(e.x / 90f) * 90f;
-            e.y = Mathf.Round(e.y / 90f) * 90f;
-            e.z = Mathf.Round(e.z / 90f) * 90f;
-            t.localEulerAngles = e;
-
-            Cubelet c = t.GetComponent<Cubelet>();
-            if (c)
-            {
-                Vector3Int newCoord = new Vector3Int(x, y, z);
-                c.SetCoord(newCoord);
-                stateModel?.UpdateCoord(c, newCoord);
-            }
-        }
-    }
-
-    // ================= LOGICAL ROTATION (WHOLE CUBE) =================
-    // Pushes the new coord into CubeStateModel, if available.
-
-    void UpdateCoordsAfterWholeRotation(Vector3 axis, int dir)
-    {
-        foreach (Transform t in rubikRoot)
-        {
-            Cubelet c = t.GetComponent<Cubelet>();
-            if (!c) continue;
-
-            Vector3Int v = c.coord;
-            Vector3Int n = v;
-
-            if (axis == Vector3.right)
-                n = dir > 0 ? new Vector3Int(v.x, -v.z, v.y)
-                            : new Vector3Int(v.x, v.z, -v.y);
-
-            else if (axis == Vector3.up)
-                n = dir > 0 ? new Vector3Int(v.z, v.y, -v.x)
-                            : new Vector3Int(-v.z, v.y, v.x);
-
-            else if (axis == Vector3.forward)
-                n = dir > 0 ? new Vector3Int(-v.y, v.x, v.z)
-                            : new Vector3Int(v.y, -v.x, v.z);
-
-            c.SetCoord(n);
-            stateModel?.UpdateCoord(c, n);
-        }
-    }
-
-    // ================= RESET =================
-    // Pushes the restored coord into CubeStateModel, if available.
-
+    /// <summary>Restores the solved cube immediately.</summary>
     public void ResetCube()
     {
-        StopAllCoroutines();
-        isRotating = false;
+        queue.Clear();
+        InterruptCurrentTurn(finishTurn: false);
 
+        if (rubikRoot == null) return;
+
+        CubeStateModel model = StateModel;
         foreach (Transform t in rubikRoot)
         {
             Cubelet c = t.GetComponent<Cubelet>();
             if (!c) continue;
 
             c.ResetToInitial();
-
-            // restore logical coord from position
-            Vector3 lp = t.localPosition;
-            float spacing = 1.02f;
-
-            int x = Mathf.RoundToInt(lp.x / spacing);
-            int y = Mathf.RoundToInt(lp.y / spacing);
-            int z = Mathf.RoundToInt(lp.z / spacing);
-
-            Vector3Int coord = new Vector3Int(x, y, z);
-            c.SetCoord(coord);
-            stateModel?.UpdateCoord(c, coord);
+            model?.UpdateCoord(c, c.coord);
         }
     }
 
+    /// <summary>Rebuilds the cube at a new size (2..9), cancelling anything in flight.</summary>
+    public bool Rebuild(int newSize)
+    {
+        if (cubeSpawner == null)
+        {
+            Debug.LogWarning("CubeManager: cannot rebuild without a cubeSpawner.");
+            return false;
+        }
+
+        if (!CubeLimits.IsValidSize(newSize))
+        {
+            Debug.LogWarning("CubeManager: size must be " + CubeLimits.MinSize + ".." + CubeLimits.MaxSize + ", got " + newSize + ".");
+            return false;
+        }
+
+        queue.Clear();
+        InterruptCurrentTurn(finishTurn: false);
+        return cubeSpawner.Rebuild(newSize);
+    }
+
+    // ================= QUEUE =================
+
+    IEnumerator RunQueue()
+    {
+        while (queue.Count > 0)
+        {
+            CubeMove move = queue.Dequeue();
+            yield return ExecuteTurn(move);
+            MoveCompleted?.Invoke(move);
+        }
+
+        running = false;
+        worker = null;
+        QueueDrained?.Invoke();
+    }
+
+    IEnumerator ExecuteTurn(CubeMove move)
+    {
+        currentMove = move;
+        currentSize = Size;
+
+        CollectTurningPieces(move);
+        if (turnCubelets.Count == 0)
+        {
+            yield break;
+        }
+
+        turnInProgress = true;
+        Vector3 axis = move.Axis.ToUnityAxis();
+        yield return animator.Animate(turnTransforms, axis, move.Degrees, rotationSpeed);
+
+        CommitTurn();
+        turnInProgress = false;
+    }
+
+    /// <summary>
+    /// Stops the queue worker and puts any half-animated pieces back under
+    /// the root. With finishTurn the interrupted turn is applied exactly, as
+    /// if it had completed; without it the pieces are left for the caller to
+    /// reset or discard.
+    /// </summary>
+    void InterruptCurrentTurn(bool finishTurn)
+    {
+        if (worker != null)
+        {
+            StopCoroutine(worker);
+            worker = null;
+        }
+
+        bool wasRunning = running;
+        running = false;
+
+        animator?.Abort();
+
+        if (turnInProgress)
+        {
+            if (finishTurn) CommitTurn();
+            turnInProgress = false;
+        }
+
+        if (wasRunning)
+        {
+            // Anything still queued belongs to the run that was just stopped.
+            queue.Clear();
+        }
+    }
+
+    // ================= LAYER SELECTION =================
+
+    void CollectTurningPieces(CubeMove move)
+    {
+        turnCubelets.Clear();
+        turnTransforms.Clear();
+        turnStartRotations.Clear();
+
+        CubeStateModel model = StateModel;
+
+        if (model != null)
+        {
+            foreach (Cubelet c in model.GetAllCubelets())
+            {
+                Vector3Int? coord = model.GetCoordOf(c);
+                if (!coord.HasValue) continue;
+                if (move.Contains(coord.Value.ToCubeCoord().Get(move.Axis))) AddTurningPiece(c);
+            }
+            return;
+        }
+
+        // Safety net for scenes where no CubeSpawner/CubeStateModel is wired:
+        // every Cubelet still carries its own exact integer coordinate.
+        foreach (Transform t in rubikRoot)
+        {
+            Cubelet c = t.GetComponent<Cubelet>();
+            if (!c) continue;
+            if (move.Contains(c.coord.ToCubeCoord().Get(move.Axis))) AddTurningPiece(c);
+        }
+    }
+
+    void AddTurningPiece(Cubelet c)
+    {
+        turnCubelets.Add(c);
+        turnTransforms.Add(c.transform);
+        turnStartRotations.Add(c.transform.localRotation);
+    }
+
+    // ================= FINAL POSE =================
+
+    /// <summary>
+    /// Puts every turned piece at its exact final position, rotation and
+    /// logical coordinate. Nothing here is read back from the animated
+    /// transforms, so float drift cannot accumulate and an interrupted turn
+    /// ends up identical to a completed one.
+    /// </summary>
+    void CommitTurn()
+    {
+        CubeStateModel model = StateModel;
+        Quaternion turn = Quaternion.AngleAxis(currentMove.Degrees, currentMove.Axis.ToUnityAxis());
+        float spacing = Spacing;
+
+        for (int i = 0; i < turnCubelets.Count; i++)
+        {
+            Cubelet c = turnCubelets[i];
+            if (c == null) continue; // destroyed mid-turn
+
+            CubeCoord to = CubeRotation.Rotate(c.coord.ToCubeCoord(), currentMove.Axis, currentMove.Quarters, currentSize);
+
+            Transform t = c.transform;
+            t.localPosition = new Vector3(
+                CubeLayout.Offset(to.X, currentSize, spacing),
+                CubeLayout.Offset(to.Y, currentSize, spacing),
+                CubeLayout.Offset(to.Z, currentSize, spacing));
+            t.localRotation = CubeRotationAnimator.SnapToAxisAligned(turn * turnStartRotations[i]);
+
+            Vector3Int newCoord = to.ToVector3Int();
+            c.SetCoord(newCoord);
+            model?.UpdateCoord(c, newCoord);
+        }
+    }
+
+    // ================= HELPERS =================
+
+    int InferSizeFromChildren()
+    {
+        if (rubikRoot == null) return 3;
+        int n = Mathf.RoundToInt(Mathf.Pow(rubikRoot.childCount, 1f / 3f));
+        return Mathf.Clamp(n, CubeLimits.MinSize, CubeLimits.MaxSize);
+    }
 }

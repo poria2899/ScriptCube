@@ -1,87 +1,64 @@
-using System.Collections.Generic;
+using ScriptCube.Core;
 using UnityEngine;
 
+/// <summary>
+/// Keyboard controls. Keys build CubeMoves and queue them on the CubeManager,
+/// which runs them in order.
+///
+///   R L U D F B   turn that face (outer layer)
+///   Shift + face  wide turn (outer two layers)
+///   CapsLock      prime (counter-clockwise) while held
+///   M E S         middle slice (odd cube sizes only)
+///   X Y Z         rotate the whole cube
+///
+/// Layer-by-number keys for large cubes and mouse dragging come next; this
+/// keeps the existing scheme working on any cube size.
+/// </summary>
 public class InputHandler : MonoBehaviour
 {
     public CubeManager cubeManager;
 
-    struct Move
+    static readonly KeyCode[] FaceKeys =
     {
-        public System.Action action;
-        public Move(System.Action a) { action = a; }
-    }
+        KeyCode.R, KeyCode.L, KeyCode.U, KeyCode.D, KeyCode.F, KeyCode.B
+    };
 
-    Queue<Move> queue = new Queue<Move>();
-    bool executing = false;
+    static readonly CubeFace[] Faces =
+    {
+        CubeFace.R, CubeFace.L, CubeFace.U, CubeFace.D, CubeFace.F, CubeFace.B
+    };
 
     void Update()
     {
         if (!cubeManager) return;
-
         ReadInput();
-        TryExecuteNext();
     }
 
     void ReadInput()
     {
-        bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-        bool caps = Input.GetKey(KeyCode.CapsLock);
+        bool wide = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+        bool prime = Input.GetKey(KeyCode.CapsLock);
+        int turns = prime ? -1 : +1;
+        int size = cubeManager.Size;
 
-        int dir = caps ? -1 : +1;
-
-        // ---------- WHOLE CUBE (ELSE IF) ----------
-        if (Input.GetKeyDown(KeyCode.X))
-            Enqueue(() => cubeManager.RotateWholeCube(Vector3.right, dir, OnMoveDone));
-        else if (Input.GetKeyDown(KeyCode.Y))
-            Enqueue(() => cubeManager.RotateWholeCube(Vector3.up, dir, OnMoveDone));
-        else if (Input.GetKeyDown(KeyCode.Z))
-            Enqueue(() => cubeManager.RotateWholeCube(Vector3.forward, dir, OnMoveDone));
+        // ---------- WHOLE CUBE ----------
+        if (Input.GetKeyDown(KeyCode.X)) cubeManager.Enqueue(CubeMoves.Rotation(CubeAxis.X, size, turns));
+        if (Input.GetKeyDown(KeyCode.Y)) cubeManager.Enqueue(CubeMoves.Rotation(CubeAxis.Y, size, turns));
+        if (Input.GetKeyDown(KeyCode.Z)) cubeManager.Enqueue(CubeMoves.Rotation(CubeAxis.Z, size, turns));
 
         // ---------- FACES ----------
-        else if (Input.GetKeyDown(KeyCode.R))
-            Face(Vector3.right, +1, dir, shift);
-        else if (Input.GetKeyDown(KeyCode.L))
-            Face(Vector3.right, -1, -dir, shift);
-        else if (Input.GetKeyDown(KeyCode.U))
-            Face(Vector3.up, +1, dir, shift);
-        else if (Input.GetKeyDown(KeyCode.D))
-            Face(Vector3.up, -1, -dir, shift);
-        else if (Input.GetKeyDown(KeyCode.F))
-            Face(Vector3.forward, -1, -dir, shift);
-        else if (Input.GetKeyDown(KeyCode.B))
-            Face(Vector3.forward, +1, dir, shift);
+        for (int i = 0; i < FaceKeys.Length; i++)
+        {
+            if (!Input.GetKeyDown(FaceKeys[i])) continue;
+            cubeManager.Enqueue(CubeMoves.Face(Faces[i], size, 1, wide ? 2 : 1, turns));
+        }
 
-        // ---------- MIDDLE ----------
-        else if (Input.GetKeyDown(KeyCode.M))
-            Enqueue(() => cubeManager.RotateFace(Vector3.right, 0, -dir, OnMoveDone));
-        else if (Input.GetKeyDown(KeyCode.E))
-            Enqueue(() => cubeManager.RotateFace(Vector3.up, 0, -dir, OnMoveDone));
-        else if (Input.GetKeyDown(KeyCode.S))
-            Enqueue(() => cubeManager.RotateFace(Vector3.forward, 0, dir, OnMoveDone));
-    }
-
-    void Face(Vector3 axis, int layer, int dir, bool wide)
-    {
-        if (wide)
-            Enqueue(() => cubeManager.RotateDoubleLayer(axis, layer, dir, OnMoveDone));
-        else
-            Enqueue(() => cubeManager.RotateFace(axis, layer, dir, OnMoveDone));
-    }
-
-    void Enqueue(System.Action a)
-    {
-        queue.Enqueue(new Move(a));
-    }
-
-    void TryExecuteNext()
-    {
-        if (executing || queue.Count == 0) return;
-        executing = true;
-        queue.Dequeue().action.Invoke();
-    }
-
-    void OnMoveDone()
-    {
-        executing = false;
+        // ---------- MIDDLE SLICES ----------
+        if (CubeMoves.SupportsSlices(size))
+        {
+            if (Input.GetKeyDown(KeyCode.M)) cubeManager.Enqueue(CubeMoves.Slice(CubeAxis.X, size, turns));
+            if (Input.GetKeyDown(KeyCode.E)) cubeManager.Enqueue(CubeMoves.Slice(CubeAxis.Y, size, turns));
+            if (Input.GetKeyDown(KeyCode.S)) cubeManager.Enqueue(CubeMoves.Slice(CubeAxis.Z, size, turns));
+        }
     }
 }

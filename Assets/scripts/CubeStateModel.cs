@@ -3,14 +3,13 @@ using UnityEngine;
 
 /// <summary>
 /// Owns the logical layout of the cube: which Cubelet currently sits at which
-/// coordinate. This is intentionally a plain C# class (not a MonoBehaviour) so
-/// it has no dependency on the Transform hierarchy, coroutines, or scene
-/// lifecycle — it can be constructed, populated, and queried in a unit test
-/// with zero Play Mode involvement.
+/// coordinate (layer indices 0..size-1 on each axis). This is intentionally a
+/// plain C# class (not a MonoBehaviour) so it has no dependency on the
+/// Transform hierarchy, coroutines, or scene lifecycle.
 ///
 /// This class is the single source of truth for "who is where." Animation
-/// code (CubeManager) should ask this class for state instead of re-deriving
-/// it by walking Transforms and calling GetComponent every move.
+/// code (CubeManager) asks this class for state instead of re-deriving it by
+/// walking Transforms and calling GetComponent every move.
 /// </summary>
 public class CubeStateModel
 {
@@ -25,28 +24,25 @@ public class CubeStateModel
     public void Register(Cubelet cubelet)
     {
         if (cubelet == null) return;
-
-        // If this cubelet is already tracked, remove its old coordinate entry
-        // first so we never leave a stale coord -> cubelet mapping behind.
-        if (cubeletToCoord.TryGetValue(cubelet, out Vector3Int existingCoord))
-        {
-            coordToCubelet.Remove(existingCoord);
-        }
-
-        coordToCubelet[cubelet.coord] = cubelet;
-        cubeletToCoord[cubelet] = cubelet.coord;
+        UpdateCoord(cubelet, cubelet.coord);
     }
 
     /// <summary>
-    /// Updates the tracked coordinate for a cubelet that has already moved
-    /// (its Cubelet.coord should be set by the caller before or after this
-    /// call — this method keeps the model's lookup tables consistent with it).
+    /// Moves a cubelet's entry to a new coordinate, keeping both lookup
+    /// tables consistent.
+    ///
+    /// A layer turn updates several cubelets one after another, so the slot
+    /// this cubelet is leaving may already belong to a neighbour that moved
+    /// in first. We only clear the old slot if it still points at THIS
+    /// cubelet; otherwise we would erase the neighbour's fresh entry.
     /// </summary>
     public void UpdateCoord(Cubelet cubelet, Vector3Int newCoord)
     {
         if (cubelet == null) return;
 
-        if (cubeletToCoord.TryGetValue(cubelet, out Vector3Int oldCoord))
+        if (cubeletToCoord.TryGetValue(cubelet, out Vector3Int oldCoord)
+            && coordToCubelet.TryGetValue(oldCoord, out Cubelet occupant)
+            && occupant == cubelet)
         {
             coordToCubelet.Remove(oldCoord);
         }
@@ -78,7 +74,8 @@ public class CubeStateModel
     }
 
     /// <summary>
-    /// All currently registered cubelets. Order is not guaranteed.
+    /// All currently registered cubelets. Order is not guaranteed. Do not
+    /// call UpdateCoord while enumerating this; copy to a list first.
     /// </summary>
     public IEnumerable<Cubelet> GetAllCubelets()
     {
@@ -88,9 +85,8 @@ public class CubeStateModel
     public int Count => cubeletToCoord.Count;
 
     /// <summary>
-    /// Removes all tracked entries. Not used by normal gameplay yet — kept
-    /// available for tests and for future features (e.g. respawning at a
-    /// different cube size) that need to start from a clean model.
+    /// Removes all tracked entries. Used when the cube is rebuilt at a
+    /// different size.
     /// </summary>
     public void Clear()
     {

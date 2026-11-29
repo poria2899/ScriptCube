@@ -1,7 +1,13 @@
-﻿using UnityEngine;
+using System.Collections.Generic;
+using UnityEngine;
 
+/// <summary>
+/// One small cube. Holds its logical coordinate (layer indices 0..size-1 on
+/// each axis) and paints the stickers that sit on the outside of the cube.
+/// </summary>
 public class Cubelet : MonoBehaviour
 {
+    // Layer indices, not world positions. See ScriptCube.Core.CubeLayout.
     public Vector3Int coord;
 
     // Order: +X, -X, +Y, -Y, +Z, -Z
@@ -20,29 +26,43 @@ public class Cubelet : MonoBehaviour
 
     private Vector3 initialPosition;
     private Quaternion initialRotation;
+    private Vector3Int initialCoord;
 
-    // Rubik’s Cube colors
+    // Standard colour scheme: white up, green front, red right. The front
+    // face (F) is the -Z side and the back (B) is +Z, so green is -Z. Getting
+    // this wrong produces a mirror-image cube that can never be solved.
     private static readonly Color White = Color.white;
     private static readonly Color Yellow = Color.yellow;
     private static readonly Color Red = new Color(0.9f, 0.1f, 0.1f);
     private static readonly Color Orange = new Color(1f, 0.5f, 0f);
     private static readonly Color Green = new Color(0f, 0.8f, 0.1f);
     private static readonly Color Blue = new Color(0f, 0.3f, 1f);
-    private static readonly Color Base = new Color(0.05f, 0.05f, 0.05f);
+
+    // One shared material per colour instead of one instance per sticker. A
+    // 9x9x9 cube would otherwise create thousands of materials, break
+    // batching, and leak them when the cube is rebuilt.
+    private static readonly Dictionary<Material, Dictionary<Color, Material>> stickerMaterials =
+        new Dictionary<Material, Dictionary<Color, Material>>();
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStaticCache()
+    {
+        stickerMaterials.Clear();
+    }
 
     // =====================================================
-    // INIT — CALLED ONLY ON SPAWN
+    // INIT - CALLED ONLY ON SPAWN
     // =====================================================
-    public void Init(Vector3Int cubeCoord)
+    public void Init(Vector3Int cubeCoord, int cubeSize)
     {
         coord = cubeCoord;
+        initialCoord = cubeCoord;
         initialPosition = transform.localPosition;
         initialRotation = transform.localRotation;
 
         AssignBaseMaterial();
         FixStickerOrientation();
-        AssignStickerMaterials();
-        AssignInitialColors();   // ONLY ONCE
+        AssignStickers(cubeSize);
     }
 
     // =====================================================
@@ -53,7 +73,7 @@ public class Cubelet : MonoBehaviour
         if (!baseMaterial) return;
 
         var r = GetComponent<MeshRenderer>();
-        if (r) r.material = baseMaterial;
+        if (r) r.sharedMaterial = baseMaterial;
     }
 
     // =====================================================
@@ -79,9 +99,10 @@ public class Cubelet : MonoBehaviour
     }
 
     // =====================================================
-    // EACH STICKER GETS ITS OWN MATERIAL INSTANCE
+    // SOLVED COLOURS (ONCE). Stickers facing the inside of the cube are
+    // switched off: they can never be seen and cost a renderer each.
     // =====================================================
-    void AssignStickerMaterials()
+    void AssignStickers(int size)
     {
         if (stickerMaterial == null)
         {
@@ -89,35 +110,42 @@ public class Cubelet : MonoBehaviour
             return;
         }
 
-        for (int i = 0; i < 6; i++)
+        int max = size - 1;
+        SetFace(0, coord.x == max, Red);     // +X = R
+        SetFace(1, coord.x == 0, Orange);    // -X = L
+        SetFace(2, coord.y == max, White);   // +Y = U
+        SetFace(3, coord.y == 0, Yellow);    // -Y = D
+        SetFace(4, coord.z == max, Blue);    // +Z = B
+        SetFace(5, coord.z == 0, Green);     // -Z = F
+    }
+
+    void SetFace(int index, bool exposed, Color color)
+    {
+        Transform sticker = faceStickers[index];
+        if (sticker == null) return;
+
+        sticker.gameObject.SetActive(exposed);
+        if (!exposed) return;
+
+        var r = sticker.GetComponent<MeshRenderer>();
+        if (r) r.sharedMaterial = GetStickerMaterial(color);
+    }
+
+    Material GetStickerMaterial(Color color)
+    {
+        if (!stickerMaterials.TryGetValue(stickerMaterial, out Dictionary<Color, Material> byColor))
         {
-            if (faceStickers[i] == null) continue;
-
-            var r = faceStickers[i].GetComponent<MeshRenderer>();
-            r.material = new Material(stickerMaterial);
+            byColor = new Dictionary<Color, Material>();
+            stickerMaterials[stickerMaterial] = byColor;
         }
-    }
 
-    // =====================================================
-    // ASSIGN SOLVED COLORS (ONCE)
-    // =====================================================
-    void AssignInitialColors()
-    {
-        SetFaceColor(0, coord.x == 1 ? Red : Base);
-        SetFaceColor(1, coord.x == -1 ? Orange : Base);
-        SetFaceColor(2, coord.y == 1 ? White : Base);
-        SetFaceColor(3, coord.y == -1 ? Yellow : Base);
-        SetFaceColor(4, coord.z == 1 ? Green : Base);
-        SetFaceColor(5, coord.z == -1 ? Blue : Base);
-    }
-
-    void SetFaceColor(int index, Color c)
-    {
-        if (faceStickers[index] == null) return;
-
-        faceStickers[index]
-            .GetComponent<MeshRenderer>()
-            .material.color = c;
+        // A destroyed material compares equal to null in Unity.
+        if (!byColor.TryGetValue(color, out Material material) || material == null)
+        {
+            material = new Material(stickerMaterial) { color = color };
+            byColor[color] = material;
+        }
+        return material;
     }
 
     // =====================================================
@@ -132,5 +160,6 @@ public class Cubelet : MonoBehaviour
     {
         transform.localPosition = initialPosition;
         transform.localRotation = initialRotation;
+        coord = initialCoord;
     }
 }
