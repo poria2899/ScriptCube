@@ -1,12 +1,23 @@
 using UnityEngine;
-using UnityEngine.EventSystems;
 
+/// <summary>
+/// Orbit camera rig. It only knows how to move; CubePointerController
+/// decides when a drag or scroll should orbit or zoom it.
+/// </summary>
 public class OrbitCamera : MonoBehaviour
 {
     public Transform target;
     public float distance = 5f;
+
+    [Tooltip("Distance change per scroll-wheel notch is 0.1 x this.")]
     public float zoomSpeed = 2f;
-    public float rotationSpeed = 120f;
+
+    [Tooltip("Degrees of orbit per pixel of drag.")]
+    public float orbitDegreesPerPixel = 0.5f;
+
+    [Tooltip("Distance change per pixel of pinch.")]
+    public float pinchUnitsPerPixel = 0.01f;
+
     public float minDistance = 3f;
     public float maxDistance = 10f;
 
@@ -64,39 +75,36 @@ public class OrbitCamera : MonoBehaviour
         distance = Mathf.Clamp(baseDistance * scale, minDistance, maxDistance);
     }
 
+    /// <summary>Orbits by a pointer movement in pixels (right = turn right, up = look down).</summary>
+    public void Orbit(float deltaXPixels, float deltaYPixels)
+    {
+        xRotation += deltaXPixels * orbitDegreesPerPixel;
+        yRotation -= deltaYPixels * orbitDegreesPerPixel;
+        yRotation = Mathf.Clamp(yRotation, -80f, 80f);
+    }
+
+    /// <summary>Zooms by scroll-wheel notches; positive moves closer.</summary>
+    public void Zoom(float notches)
+    {
+        ChangeDistance(-notches * 0.1f * zoomSpeed);
+    }
+
+    /// <summary>Zooms by a pinch; positive (fingers spreading) moves closer.</summary>
+    public void ZoomByPixels(float pinchDeltaPixels)
+    {
+        ChangeDistance(-pinchDeltaPixels * pinchUnitsPerPixel);
+    }
+
+    void ChangeDistance(float amount)
+    {
+        // Scaled with the cube so big cubes zoom at a comparable pace.
+        float scale = maxDistance / Mathf.Max(0.01f, baseMaxDistance);
+        distance = Mathf.Clamp(distance + amount * scale, minDistance, maxDistance);
+    }
+
     void LateUpdate()
     {
         if (target == null) return;
-
-        // Ignore mouse input when interacting with UI
-        bool pointerOverUI =
-            EventSystem.current != null &&
-            EventSystem.current.IsPointerOverGameObject();
-
-        if (!pointerOverUI)
-        {
-            // Mouse drag rotation
-            if (Input.GetMouseButton(0))
-            {
-                xRotation += Input.GetAxis("Mouse X")
-                    * rotationSpeed * Time.deltaTime;
-
-                yRotation -= Input.GetAxis("Mouse Y")
-                    * rotationSpeed * Time.deltaTime;
-
-                yRotation = Mathf.Clamp(yRotation, -80, 80);
-            }
-
-            // Scroll zoom, scaled with the cube so big cubes zoom at a
-            // comparable pace.
-            float scroll =
-                Input.GetAxis("Mouse ScrollWheel") * zoomSpeed
-                * (maxDistance / Mathf.Max(0.01f, baseMaxDistance));
-
-            distance -= scroll;
-            distance = Mathf.Clamp(
-                distance, minDistance, maxDistance);
-        }
 
         // Apply rotation and position
         Quaternion rotation =
