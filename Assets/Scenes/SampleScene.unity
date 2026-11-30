@@ -165,7 +165,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::AlgorithmPlayer
   cubeManager: {fileID: 1101316268}
-  delayBetweenMoves: 0.02
 --- !u!114 &107373730
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -218,7 +217,7 @@ RectTransform:
   m_AnchorMin: {x: 0.5, y: 0.5}
   m_AnchorMax: {x: 0.5, y: 0.5}
   m_AnchoredPosition: {x: 0, y: -50}
-  m_SizeDelta: {x: 100, y: 244}
+  m_SizeDelta: {x: 100, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &221370687
 MonoBehaviour:
@@ -295,9 +294,9 @@ RectTransform:
   - {fileID: 878437559}
   m_Father: {fileID: 221370686}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 1}
-  m_AnchorMax: {x: 0, y: 1}
-  m_AnchoredPosition: {x: 50, y: -30}
+  m_AnchorMin: {x: 0, y: 0}
+  m_AnchorMax: {x: 0, y: 0}
+  m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 260, y: 60}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &249267929
@@ -701,7 +700,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 0
+  m_IsActive: 1
 --- !u!224 &477651974
 RectTransform:
   m_ObjectHideFlags: 0
@@ -1504,6 +1503,7 @@ MonoBehaviour:
   menuPanel: {fileID: 692909828}
   inputHandler: {fileID: 837131171}
   algorithmPlayer: {fileID: 107373729}
+  pointerController: {fileID: 0}
 --- !u!4 &793955825
 Transform:
   m_ObjectHideFlags: 0
@@ -1911,6 +1911,7 @@ MonoBehaviour:
   pinchUnitsPerPixel: 0.01
   minDistance: 3
   maxDistance: 10
+  cubeSpawner: {fileID: 0}
 --- !u!114 &963194230
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2215,9 +2216,9 @@ RectTransform:
   - {fileID: 1377240344}
   m_Father: {fileID: 221370686}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 1}
-  m_AnchorMax: {x: 0, y: 1}
-  m_AnchoredPosition: {x: 50, y: -214}
+  m_AnchorMin: {x: 0, y: 0}
+  m_AnchorMax: {x: 0, y: 0}
+  m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 260, y: 60}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &1095724710
@@ -2394,7 +2395,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 0
+  m_IsActive: 1
 --- !u!224 &1199648655
 RectTransform:
   m_ObjectHideFlags: 0
@@ -2643,6 +2644,7 @@ MonoBehaviour:
   cubeletPrefab: {fileID: 2444623055902175769, guid: 4640c440229df974aba45132a91d9fb2, type: 3}
   rubikParent: {fileID: 2013901577}
   spacing: 1.02
+  size: 3
 --- !u!4 &1359930951
 Transform:
   m_ObjectHideFlags: 0
@@ -2676,7 +2678,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 0
+  m_IsActive: 1
 --- !u!114 &1364442347
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -3014,9 +3016,9 @@ RectTransform:
   - {fileID: 330727625}
   m_Father: {fileID: 221370686}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 1}
-  m_AnchorMax: {x: 0, y: 1}
-  m_AnchoredPosition: {x: 50, y: -122}
+  m_AnchorMin: {x: 0, y: 0}
+  m_AnchorMax: {x: 0, y: 0}
+  m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 260, y: 60}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &1578008031
@@ -3146,7 +3148,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 0
+  m_IsActive: 1
 --- !u!224 &1636091613
 RectTransform:
   m_ObjectHideFlags: 0
