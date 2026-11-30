@@ -1481,6 +1481,7 @@ GameObject:
   m_Component:
   - component: {fileID: 793955825}
   - component: {fileID: 793955824}
+  - component: {fileID: 793955826}
   m_Layer: 0
   m_Name: MenuController
   m_TagString: Untagged
@@ -1504,6 +1505,21 @@ MonoBehaviour:
   inputHandler: {fileID: 837131171}
   algorithmPlayer: {fileID: 107373729}
   pointerController: {fileID: 0}
+--- !u!114 &793955826
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 793955823}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 96acbea8b3024571b75d1eb5b882361a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::KeyGuidePanel
+  cubeSpawner: {fileID: 1359930950}
+  cubeManager: {fileID: 1101316268}
+  inputHandler: {fileID: 837131171}
 --- !u!4 &793955825
 Transform:
   m_ObjectHideFlags: 0
