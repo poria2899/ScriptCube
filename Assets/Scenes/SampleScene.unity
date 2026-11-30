@@ -1810,6 +1810,7 @@ GameObject:
   - component: {fileID: 963194227}
   - component: {fileID: 963194226}
   - component: {fileID: 963194229}
+  - component: {fileID: 963194230}
   m_Layer: 0
   m_Name: Main Camera
   m_TagString: MainCamera
@@ -1906,9 +1907,29 @@ MonoBehaviour:
   target: {fileID: 2013901577}
   distance: 5
   zoomSpeed: 2
-  rotationSpeed: 500
+  orbitDegreesPerPixel: 0.5
+  pinchUnitsPerPixel: 0.01
   minDistance: 3
   maxDistance: 10
+--- !u!114 &963194230
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 963194225}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b7d0e3d1d861486aa9ca23b27c9635d9, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CubePointerController
+  cam: {fileID: 963194227}
+  cubeManager: {fileID: 1101316268}
+  orbitCamera: {fileID: 963194229}
+  turnsEnabled: 1
+  dragThresholdFraction: 0.02
+  minDragPixels: 14
+  maxPickDistance: 100
 --- !u!1 &981825681
 GameObject:
   m_ObjectHideFlags: 0
