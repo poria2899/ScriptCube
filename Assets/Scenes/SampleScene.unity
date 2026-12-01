@@ -1505,21 +1505,7 @@ MonoBehaviour:
   inputHandler: {fileID: 837131171}
   algorithmPlayer: {fileID: 107373729}
   pointerController: {fileID: 0}
---- !u!114 &793955826
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 793955823}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 96acbea8b3024571b75d1eb5b882361a, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::KeyGuidePanel
-  cubeSpawner: {fileID: 1359930950}
-  cubeManager: {fileID: 1101316268}
-  inputHandler: {fileID: 837131171}
+  keyGuide: {fileID: 0}
 --- !u!4 &793955825
 Transform:
   m_ObjectHideFlags: 0
@@ -1535,6 +1521,32 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &793955826
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 793955823}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 96acbea8b3024571b75d1eb5b882361a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::KeyGuidePanel
+  cubeSpawner: {fileID: 1359930950}
+  cubeManager: {fileID: 1101316268}
+  inputHandler: {fileID: 837131171}
+  fontSize: 22
+  titleFontSize: 26
+  keyColumnWidth: 240
+  screenMargin: {x: 24, y: 24}
+  backgroundColor: {r: 0.05, g: 0.06, b: 0.09, a: 0.78}
+  titleColor: {r: 1, g: 0.82, b: 0.25, a: 1}
+  keyColor: {r: 0.55, g: 0.85, b: 1, a: 1}
+  textColor: {r: 1, g: 1, b: 1, a: 1}
+  messageColor: {r: 1, g: 0.6, b: 0.5, a: 1}
+  expanded: 1
+  messageSeconds: 3.5
 --- !u!1 &837131170
 GameObject:
   m_ObjectHideFlags: 0
@@ -2660,7 +2672,7 @@ MonoBehaviour:
   cubeletPrefab: {fileID: 2444623055902175769, guid: 4640c440229df974aba45132a91d9fb2, type: 3}
   rubikParent: {fileID: 2013901577}
   spacing: 1.02
-  size: 3
+  size: 7
 --- !u!4 &1359930951
 Transform:
   m_ObjectHideFlags: 0
