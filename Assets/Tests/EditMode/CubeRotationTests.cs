@@ -186,5 +186,38 @@ namespace ScriptCube.Tests
                 }
             }
         }
+
+        [Test]
+        public void RotateVector_QuarterAboutX_MovesFrontToUp()
+        {
+            int x = 0, y = 0, z = -1;
+            CubeRotation.RotateVector(ref x, ref y, ref z, CubeAxis.X, 1);
+            Assert.AreEqual(0, x);
+            Assert.AreEqual(1, y);
+            Assert.AreEqual(0, z);
+        }
+
+        [Test]
+        public void RotateVector_MatchesRotate_ForEverySizeCoordAxisAndTurn()
+        {
+            CubeAxis[] axes = { CubeAxis.X, CubeAxis.Y, CubeAxis.Z };
+            for (int size = 2; size <= 9; size++)
+            {
+                for (int cx = 0; cx < size; cx++)
+                for (int cy = 0; cy < size; cy++)
+                for (int cz = 0; cz < size; cz++)
+                foreach (CubeAxis axis in axes)
+                for (int quarters = -2; quarters <= 2; quarters++)
+                {
+                    int x = 2 * cx - (size - 1);
+                    int y = 2 * cy - (size - 1);
+                    int z = 2 * cz - (size - 1);
+                    CubeRotation.RotateVector(ref x, ref y, ref z, axis, quarters);
+                    var viaVector = new CubeCoord((x + size - 1) / 2, (y + size - 1) / 2, (z + size - 1) / 2);
+                    var viaRotate = CubeRotation.Rotate(new CubeCoord(cx, cy, cz), axis, quarters, size);
+                    Assert.AreEqual(viaRotate, viaVector, "size " + size + " axis " + axis + " quarters " + quarters);
+                }
+            }
+        }
     }
 }

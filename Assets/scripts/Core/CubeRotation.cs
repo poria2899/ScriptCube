@@ -21,6 +21,22 @@ namespace ScriptCube.Core
             int y = 2 * coord.Y - (size - 1);
             int z = 2 * coord.Z - (size - 1);
 
+            RotateVector(ref x, ref y, ref z, axis, quarters);
+
+            return new CubeCoord(
+                (x + size - 1) / 2,
+                (y + size - 1) / 2,
+                (z + size - 1) / 2);
+        }
+
+        /// <summary>
+        /// Rotates an integer vector about the origin by quarter turns, with
+        /// the same sign convention as CubeMove.Quarters. Shared so that a
+        /// cubelet position and a sticker's outward normal are turned by the
+        /// exact same code and can never disagree.
+        /// </summary>
+        public static void RotateVector(ref int x, ref int y, ref int z, CubeAxis axis, int quarters)
+        {
             int turns = ((quarters % 4) + 4) % 4;
             for (int i = 0; i < turns; i++)
             {
@@ -39,11 +55,6 @@ namespace ScriptCube.Core
                 }
                 x = nx; y = ny; z = nz;
             }
-
-            return new CubeCoord(
-                (x + size - 1) / 2,
-                (y + size - 1) / 2,
-                (z + size - 1) / 2);
         }
 
         public static CubeCoord Apply(CubeMove move, CubeCoord coord, int size)
