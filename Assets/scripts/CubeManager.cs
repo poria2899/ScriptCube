@@ -33,7 +33,15 @@ public class CubeManager : MonoBehaviour
 
     private CubeRotationAnimator animator;
 
-    private readonly Queue<CubeMove> queue = new Queue<CubeMove>();
+    // Moves started by the user are recorded for undo; moves queued by Undo
+    // and Redo themselves are not (MoveHistory already moved their entry).
+    private struct QueuedMove
+    {
+        public CubeMove Move;
+        public bool Record;
+    }
+
+    private readonly Queue<QueuedMove> queue = new Queue<QueuedMove>();
     private Coroutine worker;
     private bool running;
 
@@ -41,6 +49,7 @@ public class CubeManager : MonoBehaviour
     // still be finished exactly instead of leaving the cube half-turned.
     private bool turnInProgress;
     private CubeMove currentMove;
+    private bool currentRecord;
     private int currentSize;
     private readonly List<Cubelet> turnCubelets = new List<Cubelet>();
     private readonly List<Transform> turnTransforms = new List<Transform>();
@@ -51,6 +60,33 @@ public class CubeManager : MonoBehaviour
 
     /// <summary>Raised when the queue runs dry.</summary>
     public event Action QueueDrained;
+
+    /// <summary>
+    /// Raised when a committed turn takes the cube from unsolved to solved.
+    /// Not raised at startup, on reset or rebuild, or by turns that leave an
+    /// already solved cube solved (such as whole-cube rotations).
+    /// </summary>
+    public event Action Solved;
+
+    private CubeState state;
+    private readonly MoveHistory history = new MoveHistory();
+
+    /// <summary>
+    /// Exact sticker state, kept in step with the visual cube. Recreated
+    /// (solved, with empty history) whenever the cube size changes.
+    /// </summary>
+    public CubeState State
+    {
+        get
+        {
+            EnsureState();
+            return state;
+        }
+    }
+
+    public bool IsSolved => State.IsSolved;
+    public bool CanUndo => history.CanUndo;
+    public bool CanRedo => history.CanRedo;
 
     /// <summary>True while a turn is animating or moves are waiting.</summary>
     public bool IsBusy => running || queue.Count > 0;
@@ -92,8 +128,15 @@ public class CubeManager : MonoBehaviour
         }
     }
 
+    void OnEnable()
+    {
+        if (cubeSpawner != null) cubeSpawner.CubeBuilt += OnCubeBuilt;
+    }
+
     void OnDisable()
     {
+        if (cubeSpawner != null) cubeSpawner.CubeBuilt -= OnCubeBuilt;
+
         // Coroutines stop when the object is disabled. Finish the turn in
         // progress so the cube is not left half-rotated.
         InterruptCurrentTurn(finishTurn: true);
@@ -106,6 +149,36 @@ public class CubeManager : MonoBehaviour
     /// valid for the current cube size.
     /// </summary>
     public bool Enqueue(CubeMove move)
+    {
+        return Enqueue(move, record: true);
+    }
+
+    /// <summary>
+    /// Turns the cube back by the latest recorded move. Refused (false) while
+    /// a turn is animating or moves are waiting, so the history can never get
+    /// out of step with the cube.
+    /// </summary>
+    public bool Undo()
+    {
+        if (IsBusy || !history.TryUndo(out CubeMove inverse)) return false;
+        if (Enqueue(inverse, record: false)) return true;
+
+        // The cube refused the move; put the entry back so nothing is lost.
+        history.TryRedo(out CubeMove restored);
+        return false;
+    }
+
+    /// <summary>Repeats the move that was last undone. Same busy rule as Undo.</summary>
+    public bool Redo()
+    {
+        if (IsBusy || !history.TryRedo(out CubeMove move)) return false;
+        if (Enqueue(move, record: false)) return true;
+
+        history.TryUndo(out CubeMove restored);
+        return false;
+    }
+
+    bool Enqueue(CubeMove move, bool record)
     {
         if (!isActiveAndEnabled || animator == null)
         {
@@ -126,7 +199,7 @@ public class CubeManager : MonoBehaviour
             return false;
         }
 
-        queue.Enqueue(move);
+        queue.Enqueue(new QueuedMove { Move = move, Record = record });
 
         if (!running)
         {
@@ -153,6 +226,7 @@ public class CubeManager : MonoBehaviour
     {
         queue.Clear();
         InterruptCurrentTurn(finishTurn: false);
+        ResetState();
 
         if (rubikRoot == null) return;
 
@@ -193,9 +267,9 @@ public class CubeManager : MonoBehaviour
     {
         while (queue.Count > 0)
         {
-            CubeMove move = queue.Dequeue();
-            yield return ExecuteTurn(move);
-            MoveCompleted?.Invoke(move);
+            QueuedMove queued = queue.Dequeue();
+            yield return ExecuteTurn(queued.Move, queued.Record);
+            MoveCompleted?.Invoke(queued.Move);
         }
 
         running = false;
@@ -203,9 +277,10 @@ public class CubeManager : MonoBehaviour
         QueueDrained?.Invoke();
     }
 
-    IEnumerator ExecuteTurn(CubeMove move)
+    IEnumerator ExecuteTurn(CubeMove move, bool record)
     {
         currentMove = move;
+        currentRecord = record;
         currentSize = Size;
 
         CollectTurningPieces(move);
@@ -324,6 +399,37 @@ public class CubeManager : MonoBehaviour
             c.SetCoord(newCoord);
             model?.UpdateCoord(c, newCoord);
         }
+
+        // Updated here, at the exact moment the visual cube is, so a turn
+        // finished by OnDisable is never missing from the state or history.
+        CubeState current = State;
+        bool wasSolved = current.IsSolved;
+        current.Apply(currentMove);
+        if (currentRecord) history.Record(currentMove);
+        if (!wasSolved && current.IsSolved) Solved?.Invoke();
+    }
+
+    void EnsureState()
+    {
+        int size = Size;
+        if (state != null && state.Size == size) return;
+
+        state = new CubeState(size);
+        history.Clear();
+    }
+
+    void ResetState()
+    {
+        EnsureState();
+        state.Reset();
+        history.Clear();
+    }
+
+    void OnCubeBuilt(int size)
+    {
+        // A fresh cube is solved and has no moves to undo, at any size.
+        state = new CubeState(size);
+        history.Clear();
     }
 
     // ================= HELPERS =================
