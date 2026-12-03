@@ -52,9 +52,43 @@ public class InputHandler : MonoBehaviour
 
         Keyboard keyboard = Keyboard.current;
         if (keyboard == null) return;
-        if (IsTypingInUI() || ShortcutModifierHeld(keyboard)) return;
+        if (IsTypingInUI()) return;
+
+        // Undo/redo is the only Ctrl/Cmd shortcut; everything else with a
+        // modifier held is left alone so it never turns the cube by accident.
+        if (HandleUndoRedo(keyboard)) return;
+        if (ShortcutModifierHeld(keyboard)) return;
 
         ReadInput(keyboard);
+    }
+
+    /// <summary>
+    /// Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z and Ctrl/Cmd+Y redo. Returns true
+    /// when the key press was an undo/redo shortcut, whether or not there was
+    /// anything to undo (a refused undo is silent).
+    /// </summary>
+    bool HandleUndoRedo(Keyboard keyboard)
+    {
+        bool commandHeld = keyboard[Key.LeftCtrl].isPressed || keyboard[Key.RightCtrl].isPressed
+                        || keyboard[Key.LeftMeta].isPressed || keyboard[Key.RightMeta].isPressed;
+        bool altHeld = keyboard[Key.LeftAlt].isPressed || keyboard[Key.RightAlt].isPressed;
+        if (!commandHeld || altHeld) return false;
+
+        bool shift = keyboard[Key.LeftShift].isPressed || keyboard[Key.RightShift].isPressed;
+
+        if (keyboard[Key.Y].wasPressedThisFrame || (shift && keyboard[Key.Z].wasPressedThisFrame))
+        {
+            cubeManager.Redo();
+            return true;
+        }
+
+        if (keyboard[Key.Z].wasPressedThisFrame)
+        {
+            cubeManager.Undo();
+            return true;
+        }
+
+        return false;
     }
 
     void ReadInput(Keyboard keyboard)

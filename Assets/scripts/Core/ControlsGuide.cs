@@ -73,6 +73,7 @@ namespace ScriptCube.Core
             }
 
             keys.Entries.Add(new GuideEntry("X Y Z", "Rotate the whole cube"));
+            keys.Entries.Add(new GuideEntry("Ctrl + Z / Ctrl + Y", "Undo / redo"));
             keys.Entries.Add(new GuideEntry("H", "Show or hide this guide"));
             sections.Add(keys);
 

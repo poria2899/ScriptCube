@@ -138,6 +138,15 @@ namespace ScriptCube.Tests
         }
 
         [Test]
+        public void UndoRedoHelp_IsShownForEverySize()
+        {
+            for (int size = 2; size <= 9; size++)
+            {
+                Assert.IsTrue(HasKeys(ControlsGuide.Build(size), "Ctrl + Z / Ctrl + Y"), "size " + size);
+            }
+        }
+
+        [Test]
         public void LayerNumberRange_FollowsTheSize()
         {
             Assert.IsTrue(HasKeys(ControlsGuide.Build(6), "1-6 + face"));
